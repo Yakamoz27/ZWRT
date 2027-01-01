@@ -13,8 +13,10 @@
 | `packages/mihomo-meta/Makefile` | 用 MetaCubeX 官方预编译 `linux-arm64 v1.19.35`（`PKG_HASH` 校验），覆盖 Nikki 上游的 Go 源码包；x86_64 CI 与 arm64 主机都不依赖 golang feed 的 go-bootstrap |
 | `packages/yq/Makefile` | 用 mikefarah 官方预编译 `linux-arm64 v4.54.1`（`PKG_HASH` 校验），覆盖 feeds 里的 Go 源码包 |
 | `config.diffconfig` | 在 `make defconfig` 前写入的配置差异：`zte_g7615-nowifi`、`curl`、`yq`、`mihomo-meta`、`nikki`、`luci-app-nikki` + 中文包、`kmod-dummy`、`kmod-nft-socket`、`kmod-nft-tproxy`、`kmod-nf-socket`、`kmod-nf-tproxy` |
-| `build.sh` | 准备/编译脚本：打 DTS 补丁 → 固定提交拉取 Nikki 包 → `feeds update/install` → 覆盖 yq Makefile → `defconfig` → 断言关键包与排除项 |
-| `post-install/` | 刷机后配置：`apply-nikki-uci.sh` + 说明（含订阅的 `nikki-profile.yaml` 不入库，用本地 `nikki-config/` 里的真实文件） |
+| `build.sh` | 准备/编译脚本：打 DTS 补丁 → 固定提交拉取 Nikki 包 → `feeds update/install` → 覆盖 yq Makefile → `defconfig` → 断言关键包与排除项 → 内置最终版资源到 `files/` |
+| `prism-mem/` | 上游 `luci-app-prism/src/prism-mem.c` 源码与 aarch64-openwrt-linux-musl 静态编译产物（132KB），用于下发 NPU tun_v2 硬件表 |
+| `maofan-theme/` | MaoFan 猫点饭 LuCI 主题 1.3.6（仅 `luci-theme-maofan` 静态资源，无 `luci-app-maofan` 采集器进程） |
+| `post-install/` | 刷机后配置：`apply-nikki-uci.sh`（最终 tun + tun_v2 + DNS 方案一 + bypass CN + lan2 + 主题）、`nikki-tun-v2` 启停脚本与说明（含订阅的 `nikki-profile.yaml` 不入库，用本地 `nikki-config/` 里的真实文件） |
 | `../.github/workflows/build-g7615v1-nikki.yml` | GitHub Actions 云编译工作流 |
 
 Nikki 包固定在上游 `nikkinikki-org/OpenWrt-nikki` 的 commit `2f47af550bc2562f103b4966f494e456b0e0b931`（nikki `2026.12.12`、luci-app-nikki `1.27.0`），由 `build.sh` 从 GitHub archive 拉取并放到 `package/nikki-packages/`。已验证该提交的 `nikki/`、`luci-app-nikki/`、`mihomo-meta/` 与本地验证过的包逐文件一致。
@@ -64,10 +66,17 @@ bash g7615v1-nikki/build.sh build    # make -j$(nproc)
 
 ## 刷机后
 
-见 `post-install/README.md`。刷机后恢复 PPPoE、`br-oes`/OES 静态地址、`wla541` 固定租约等基础配置，再执行 `apply-nikki-uci.sh` 应用方案一 DNS（Nikki 劫持 `br-lan` 的 53 → mihomo:1053 fake-ip → 直连域名经 AGH `192.168.2.27`，代理域名远端解析；`lan_inbound_interface` 只含 `lan`，OES 与光猫自身仍走 dnsmasq→AGH）。
+见 `post-install/README.md`。刷机后恢复 PPPoE、PON LOID、`br-oes`/OES 静态地址、`wta541` 固定租约等基础配置，再执行 `apply-nikki-uci.sh` 应用 2027-01-01 最终版：
 
-## 已构建固件记录（本地，未刷）
+- Nikki **tun 模式**（`tcp_mode/udp_mode=tun`、`tun_enabled=1`）+ `ip rule 1025 fwmark 0x81 lookup 81`
+- **NPU tun_v2 硬件直通（T1，IPv4 fake-ip）**：`prism-mem tun-sync --ipv6 0`，`nikki-tun-v2` 启停自愈
+- **DNS 方案一**：`br-lan` 53 → mihomo:1053 fake-ip；`nameserver: [udp://127.0.0.1:53]` → 本机 dnsmasq（strictorder，主 AGH 192.168.2.27 + 备 223.5.5.5，OES 离线自动回退）；`lan_inbound_interface` 只含 `lan`
+- **绕过中国大陆 IPv4/v6**：`@china_ip`/`@china_ip6` return → flowtable/NPU 硬件流表（`SW=0`）
+- **OES 防火墙**：`lan` zone 含 `lan2`（br-oes）；**MaoFan 猫点饭主题**已内置并激活
 
-- 镜像：`nikki-fw/zwrt-zte-zx279132-zte_g7615-nowifi-squashfs-sysupgrade.bin`（36.8 MB，sha256 `25a7bf06…9738`，基于上游 `a8576af`）
+## 已构建固件记录（本地）
+
+- 2027-01-01 现场刷入镜像：`nikki-fw/zwrt-zte-zx279132-zte_g7615-nowifi-squashfs-sysupgrade.bin`（36.8 MB，sha256 `25a7bf06…9738`，基于上游 `a8576af`）；当日通过手动部署 `prism-mem` / `nikki-tun-v2` / MaoFan 主题并调 UCI 达到最终状态，现已全部固化进本目录。
 - 回退固件：`g7615v1-prep/files/zwrt-zte-zx279132-zte_g7615-squashfs-sysupgrade-gpon-honk.bin`（md5 `7f0250847c33682b7e7c59e94adc1a48`）
-- 刷前备份：`backups/zwrt-pre-nikki-20270101/`
+- 刷前 honk 备份：`backups/zwrt-pre-nikki-20270101/`；最终版配置备份：`backups/zwrt-nikki-tun-final-20270101/`
+- 排查手册：`docs/ZWRT-Nikki-tun-排查手册-2027-01-01.md`；实施实录：`docs/ZWRT-Nikki-tun-实施实录-2027-01-01.md`

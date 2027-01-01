@@ -1,16 +1,20 @@
 #!/bin/sh
 # ============================================================================
-# ZWRT (G7615 V1) 刷入 ZWRT master + nowifi + Nikki 固件后的配置脚本
+# ZWRT (G7615 V1) 刷入 ZWRT master + nowifi + Nikki 固件后的最终配置脚本
+# 对应 2027-01-01 最终版：Nikki tun 模式 + NPU tun_v2（T1 IPv4）+ DNS 方案一
+#   + 绕过中国大陆 IPv4/v6 + OES lan2 防火墙 + MaoFan 猫点饭主题
+#
 # 用法（在光猫上以 root 执行）：
 #   sh apply-nikki-uci.sh /tmp/nikki-profile.yaml
 # 作用：
-#   1) 备份 /etc/config/nikki、/etc/config/dhcp
-#   2) 安装 Nikki profile 到 /etc/nikki/profiles/nikki-profile.yaml
-#   3) 写入 UCI nikki 配置：tproxy 模式、只代理 br-lan、DNS 方案一（LAN DNS -> mihomo:1053）
-#   4) 关闭 dnsmasq 的 dns_redirect（去掉 table inet dnsmasq 的全接口 UDP/53 劫持，避免与 Nikki 叠加）
-# 注意：Nikki 的 mixin.uc 会用 UCI 覆盖 profile 的部分 dns 字段；下面把需要与 profile 保持一致的
-#       UCI 值显式写出，并把会覆盖 profile 的开关（dns_nameserver / dns_nameserver_policy /
-#       fake_ip_filter）保持为 0，使 profile 里的 nameserver / nameserver-policy / fake-ip-filter 生效。
+#   1) 备份 /etc/config/{nikki,dhcp,firewall,luci}
+#   2) 安装 Nikki profile（含机场订阅，不入库）
+#   3) 写入 Nikki tun 模式 / DNS 方案一 / bypass CN 的 UCI
+#   4) 关闭 dnsmasq dns_redirect（去掉 table inet dnsmasq 全接口劫持）
+#   5) 确保防火墙 lan zone 包含 lan2（br-oes / OES）
+#   6) 启用 MaoFan 主题，启动 nikki-tun-v2 下发 NPU tun_v2 硬件表
+# 注意：mixin.uc 会用 UCI 覆盖 profile 的部分 dns 字段；dns_nameserver /
+#       dns_nameserver_policy / fake_ip_filter 保持 0，使 profile 生效。
 # ============================================================================
 set -e
 
@@ -24,23 +28,26 @@ if [ ! -f "$PROFILE_SRC" ]; then
 fi
 
 # 1. 备份
-cp -a /etc/config/nikki "/etc/config/nikki.bak-pre-apply-${TS}"
-cp -a /etc/config/dhcp "/etc/config/dhcp.bak-pre-apply-${TS}"
-echo "[ok] 已备份 /etc/config/nikki、/etc/config/dhcp (后缀 .bak-pre-apply-${TS})"
+for f in nikki dhcp firewall luci; do
+	cp -a "/etc/config/$f" "/etc/config/${f}.bak-pre-apply-${TS}"
+done
+echo "[ok] 已备份 /etc/config/{nikki,dhcp,firewall,luci} (后缀 .bak-pre-apply-${TS})"
 
 # 2. 安装 profile
 mkdir -p /etc/nikki/profiles
 cp -f "$PROFILE_SRC" "/etc/nikki/profiles/${PROFILE_NAME}"
 echo "[ok] profile 已安装到 /etc/nikki/profiles/${PROFILE_NAME}"
 
-# 3. UCI 配置
+# 3. UCI 配置（tun 模式 + DNS 方案一 + bypass CN）
 uci -q batch <<EOF
 set nikki.config.enabled='1'
 set nikki.config.profile='file:${PROFILE_NAME}'
 
-# 核心：tproxy（TCP+UDP），不用 TUN
-set nikki.mixin.tun_enabled='0'
-set nikki.mixin.tproxy_port='7892'
+# 核心：tun 模式（TCP+UDP），由 mihomo 创建 tun nikki，ip rule 1025 fwmark 0x81 lookup 81
+set nikki.mixin.tun_enabled='1'
+set nikki.mixin.tun_device='nikki'
+set nikki.mixin.tun_stack='mixed'
+set nikki.mixin.tun_dns_hijack='0'
 set nikki.mixin.dns_enabled='1'
 set nikki.mixin.dns_listen='[::]:1053'
 set nikki.mixin.dns_ipv6='1'
@@ -53,30 +60,64 @@ set nikki.mixin.dns_nameserver_policy='0'
 set nikki.mixin.fake_ip_filter='0'
 
 # 透明代理范围：只接 br-lan（lan），不接 lan2/br-oes，OES 完全独立
-set nikki.proxy.tcp_mode='tproxy'
-set nikki.proxy.udp_mode='tproxy'
+set nikki.proxy.tcp_mode='tun'
+set nikki.proxy.udp_mode='tun'
 set nikki.proxy.router_proxy='0'
 set nikki.proxy.lan_proxy='1'
 set nikki.proxy.ipv4_proxy='1'
 set nikki.proxy.ipv6_proxy='1'
 set nikki.proxy.ipv4_dns_hijack='1'
 set nikki.proxy.ipv6_dns_hijack='1'
-set nikki.proxy.bypass_china_mainland_ip='0'
-set nikki.proxy.bypass_china_mainland_ip6='0'
+set nikki.proxy.bypass_china_mainland_ip='1'
+set nikki.proxy.bypass_china_mainland_ip6='1'
 
 # 4. 关闭 dnsmasq 劫持表（table inet dnsmasq）；br-lan 的 53 由 Nikki 接管，OES/光猫自身直连 dnsmasq
 set dhcp.@dnsmasq[0].dns_redirect='0'
+
+# 5. MaoFan 猫点饭主题（固件已内置静态文件，此处仅激活）
+set luci.themes.Maofan='/luci-static/maofan'
+set luci.main.mediaurlbase='/luci-static/maofan'
 EOF
 
 uci -q delete nikki.proxy.lan_inbound_interface
 uci add_list nikki.proxy.lan_inbound_interface='lan'
 uci commit nikki
 uci commit dhcp
-echo "[ok] UCI 已写入并提交"
+uci commit luci
+echo "[ok] Nikki / dnsmasq / LuCI UCI 已写入并提交"
 
-# 5. 让 dnsmasq 立即删除 table inet dnsmasq（dns_redirect=0）
+# 6. 确保防火墙 lan zone 包含 lan2（br-oes），否则 OES 的 DHCP DISCOVER 会被 fw4 input 丢弃
+LAN_ZONE="$(uci show firewall | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='lan'$/\1/p" | head -1)"
+CHANGED_FW=0
+if [ -n "$LAN_ZONE" ]; then
+	if ! uci -q get "firewall.${LAN_ZONE}.network" | tr ' ' '\n' | grep -qx 'lan2'; then
+		uci add_list "firewall.${LAN_ZONE}.network=lan2"
+		uci commit firewall
+		CHANGED_FW=1
+		echo "[ok] 防火墙 ${LAN_ZONE} 已加入 lan2"
+	fi
+else
+	echo "[warn] 未找到名为 lan 的 firewall zone，请手动检查 lan2/br-oes" >&2
+fi
+
+# 7. 生效
+rm -f /tmp/luci-indexcache.* /tmp/luci-modulecache/*
 /etc/init.d/dnsmasq restart
-echo "[ok] dnsmasq 已重启；当前 nft 表："
-nft list tables
-echo
-echo "完成。接着执行：/etc/init.d/nikki restart ；然后用 nft list table inet nikki / ip rule / logread 验证。"
+if [ "$CHANGED_FW" = "1" ]; then
+	/etc/init.d/firewall restart
+fi
+/etc/init.d/rpcd reload >/dev/null 2>&1 || true
+/etc/init.d/nikki restart
+sleep 8
+if [ -x /etc/init.d/nikki-tun-v2 ]; then
+	/etc/init.d/nikki-tun-v2 enable
+	/etc/init.d/nikki-tun-v2 restart
+fi
+
+echo "[ok] 完成。验收："
+echo "  uci get nikki.proxy.tcp_mode; uci get nikki.mixin.tun_enabled"
+echo "  grep '^tun_v2:' /sys/kernel/debug/nnp/status"
+echo "  /usr/libexec/prism/prism-mem tun-stat"
+echo "  ubus call luci.client-traffic summary"
+echo "  nslookup doubleclick.net 192.168.1.1   # 期望 0.0.0.0"
+echo "  nslookup google.com 192.168.1.1        # 期望 198.18.x.x"
