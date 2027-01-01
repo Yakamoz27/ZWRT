@@ -147,10 +147,9 @@ define Device/zte_g7615-nowifi
   DEVICE_MODEL := ZXHN G7615
   DEVICE_VARIANT := NoWiFi
   DEVICE_DTS := zx279132-zte-g7615-nowifi
-  DEVICE_PACKAGES += \
-	kmod-zte-zx279132-fpga \
-	zte-fttrd \
-	luci-app-zte-fttr
+  # [本地定制] 精减 FTTR 全光组网：本机无 FTTR 硬件，
+  # 上游默认的 kmod-zte-zx279132-fpga / zte-fttrd / luci-app-zte-fttr 不编入。
+  # build.sh 会再次校验三个包未出现在 .config。
   SUPPORTED_DEVICES += zte,g7615 zte,g7615-cu zte,g7615-ct
 endef
 TARGET_DEVICES += zte_g7615-nowifi

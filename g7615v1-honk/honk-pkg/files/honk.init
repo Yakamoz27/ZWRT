@@ -1,0 +1,160 @@
+#!/bin/sh /etc/rc.common
+# These come first: rpcd's rc list reads START and STOP only near the top of the file.
+USE_PROCD=1
+START=99
+STOP=01
+#
+# OpenWrt procd init script for honk (honk-core), adapted for ZWRT on ZTE G7615 V1.
+#
+# UCI (/etc/config/honk):
+#
+#   config honk 'config'
+#       option enabled '0'
+#       option config_file '/etc/honk/config.dae'
+#       option store 'file'
+#       option data_dir '/etc/honk/data'
+#
+# enabled decides whether the service starts at boot (1) or not (0).
+# 本机安装时 enabled=0，且不建立 /etc/rc.d 链接：完全手动控制。
+# 启动：/etc/init.d/honk start   停止：/etc/init.d/honk stop
+# 开机自启：uci set honk.config.enabled='1' && uci commit honk && /etc/init.d/honk enable
+#
+
+CONF="honk"
+PROG="/usr/bin/honk-core"
+VETH_KO="/lib/modules/7.3.10/veth.ko"
+
+# Reads store and data_dir into the caller's locals.
+read_store() {
+	config_get store "config" "store" "file"
+	config_get data_dir "config" "data_dir" "/etc/honk/data"
+	case "$store" in
+	file|db) ;;
+	*)
+		logger -t honk "unknown store '$store' (use file or db); using file"
+		store="file"
+		;;
+	esac
+}
+
+# Whether option enabled asks for a start at boot
+start_at_boot() {
+	case "$(uci -q get "$CONF.config.enabled")" in
+	1|on|true|yes|enabled) return 0 ;;
+	esac
+	return 1
+}
+
+boot() {
+	start_at_boot || return 0
+	start "$@"
+}
+
+start_service() {
+	config_load "$CONF"
+
+	if [ "$pkgname" = "$CONF" ]; then
+		start_at_boot || return 1
+	fi
+
+	# dae creates the same dae0 link pair and daens namespace and hooks the
+	# same interfaces, so the two never run at the same time.
+	if ubus call service list '{"name":"dae"}' 2>/dev/null |
+		jsonfilter -q -e '@.dae.instances[*].running' | grep -q true; then
+		logger -t honk "dae is running; honk and dae cannot run at the same time, stop dae first"
+		return 1
+	fi
+
+	local config_file store data_dir
+	config_get config_file "config" "config_file" "/etc/honk/config.dae"
+	read_store
+
+	if [ ! -r "$config_file" ]; then
+		logger -t honk "configuration file '$config_file' is missing or unreadable"
+		return 1
+	fi
+
+	# honk-core full builds already embed both doona UI editions.
+	local ui_dir
+	ui_dir="$(sed -n "s/^[[:space:]]*ui[[:space:]]*:[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" "$config_file" | head -n 1)"
+	case "$ui_dir" in
+	""|embedded|embedded-lite) ;;
+	*)
+		if [ ! -f "$ui_dir/index.html" ]; then
+			logger -t honk "native_api.ui='$ui_dir' has no index.html; honk-core embeds doona — set ui: 'embedded' (or 'embedded-lite') in $config_file"
+		fi
+		;;
+	esac
+
+	# ZWRT has no in-kernel BTF; an external BTF must sit at /usr/lib/debug/boot/vmlinux
+	if [ ! -e /sys/kernel/btf/vmlinux ] && [ ! -e /usr/lib/debug/boot/vmlinux ]; then
+		logger -t honk "the kernel has no BTF: missing /usr/lib/debug/boot/vmlinux"
+		return 1
+	fi
+
+	# honk 创建 dae0/dae0peer 需要 veth；内核可能内建（无 /sys/module/veth）也可能以模块形式提供。
+	if ! [ -d /sys/module/veth ]; then
+		if [ -f "$VETH_KO" ]; then
+			if ! insmod "$VETH_KO" 2>/dev/null; then
+				logger -t honk "cannot load veth kernel module from $VETH_KO"
+				return 1
+			fi
+		elif ! ip link add honk-veth-probe type veth peer name honk-veth-peer 2>/dev/null; then
+			logger -t honk "veth is unavailable (not built into the kernel and $VETH_KO is missing)"
+			return 1
+		else
+			ip link del honk-veth-probe 2>/dev/null
+		fi
+	fi
+
+	# aya pins its maps below /sys/fs/bpf; OpenWrt does not mount bpffs by itself.
+	grep -qs ' /sys/fs/bpf bpf ' /proc/mounts || mount -t bpf bpf /sys/fs/bpf
+
+	# Enable the memory controller down to the service cgroup before procd moves
+	# the instance in (honk checks for the cgroup files once, at startup).
+	local cgroup
+	if grep -qsw memory /sys/fs/cgroup/cgroup.controllers 2>/dev/null; then
+		mkdir -p "/sys/fs/cgroup/services/$CONF"
+		for cgroup in /sys/fs/cgroup /sys/fs/cgroup/services "/sys/fs/cgroup/services/$CONF"; do
+			echo +memory > "$cgroup/cgroup.subtree_control" 2>/dev/null ||
+				logger -t honk "cannot enable the memory controller in $cgroup"
+		done
+	fi
+
+	procd_open_instance "$CONF"
+	procd_set_param command "$PROG" --config "$config_file"
+	[ "$store" = "db" ] && procd_append_param command --store db --data-dir "$data_dir"
+	procd_set_param limits core="unlimited" nofile="1048576 1048576"
+	procd_set_param respawn
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	[ -s /etc/TZ ] && procd_append_param env TZ="$(cat /etc/TZ)"
+	procd_close_instance
+}
+
+reload_service() {
+	config_load "$CONF"
+
+	local config_file store data_dir want
+	config_get config_file "config" "config_file" "/etc/honk/config.dae"
+	read_store
+	procd_running "$CONF" "$CONF" || return 0
+	want="$PROG
+--config
+$config_file"
+	[ "$store" = "db" ] && want="$want
+--store
+db
+--data-dir
+$data_dir"
+	if [ "$(ubus call service list "{\"name\":\"$CONF\"}" 2>/dev/null |
+		jsonfilter -q -e "@.$CONF.instances.$CONF.command[*]")" = "$want" ]; then
+		"$PROG" reload
+	else
+		start
+	fi
+}
+
+service_triggers() {
+	procd_add_reload_trigger "$CONF"
+}

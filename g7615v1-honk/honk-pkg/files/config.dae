@@ -1,0 +1,121 @@
+# honk (honk-core v0.1.0-beta.8) configuration for ZWRT on ZTE G7615 V1.
+#
+# 修改自 OpenONU 的 config.dae 模板，针对 ZWRT 7.3 内核做了两处调整：
+#   1. nfqueue_enable: false —— ZWRT 内核无 nft_queue，关闭后 TCP 不受影响。
+#   2. wan_interface: auto 跟随 IPv4 默认路由（PPPoE 起来后即 pppoe-wan）。
+#
+# 固件内置的是【可启动骨架】：不含任何订阅与节点（订阅地址含 token，
+# 不进公开仓库）。骨架 routing fallback 为 direct，honk 无论起没起来
+# 都不影响直连上网。
+#
+# 刷机后恢复生产配置（三地区 hk/us/sg + 订阅 h27/july）：
+#   1. scp 备份中的 config.dae 到光猫 /etc/honk/config.dae
+#   2. scp 备份中的 honk.db（如有）到 /etc/honk/data/
+#   3. /etc/init.d/honk restart
+#   4. 验证: curl -H 'Host: www.google.com' http://g204（或看 LuCI honk 面板）
+# 管理面板（doona 内置 UI）：http://192.168.1.1:9527/ （只能用 IP，首次访问创建管理员）
+
+global {
+    wan_interface: auto
+    lan_interface: br-lan
+    log_level: info
+    dial_mode: domain++
+    data_dir: '/etc/honk/data'
+    # Empty: log to stdout, which procd forwards to syslog/logread.
+    log_file: ''
+    tcp_check_url: 'https://www.gstatic.com/generate_204'
+    tcp_check_http_method: HEAD
+    check_interval: 600s
+    bootstrap_resolver: '1.1.1.1:53'
+    # ZWRT 7.3 无 nfnetlink_queue/nft_queue，必须为 false
+    nfqueue_enable: false
+}
+
+dns {
+    upstream {
+        # dnsmasq on the router; honk sends its own DNS lookups there.
+        local: 'udp://127.0.0.1:53'
+    }
+    routing {
+        request {
+            fallback: local
+        }
+        response {
+            # accept the answer; naming an upstream here re-queries it, and
+            # naming the request's own upstream is a cycle that fails every query.
+            fallback: accept
+        }
+    }
+}
+
+group {
+    proxy {
+        policy: select
+        filter: group(region-hk, region-us, region-sg, region-sj)
+        default: 'region-hk'
+    }
+    region-hk {
+        policy: urltest
+        tolerance: 80
+        idle_timeout: 300
+        filter: name(regex: "(?i)(^|[^a-z0-9])(hk|hong kong)([^a-z0-9]|$)")
+    }
+    region-us {
+        policy: urltest
+        tolerance: 80
+        idle_timeout: 300
+        filter: name(regex: "(?i)(^|[^a-z0-9])us([^a-z0-9]|$)")
+    }
+    region-sg {
+        policy: urltest
+        tolerance: 80
+        idle_timeout: 300
+        filter: name(regex: "(?i)(^|[^a-z0-9])(singapore|sg)([^a-z0-9]|$)")
+    }
+    region-sj {
+        policy: urltest
+        tolerance: 80
+        idle_timeout: 300
+        filter: name(regex: "(?i)(^|[^a-z0-9])san jose([^a-z0-9]|$)")
+    }
+}
+
+routing {
+    # 管理面与本地服务永远直连，防止 honk 劫持光猫自身访问
+    pname(dnsmasq) -> direct(must)
+    pname(dropbear) -> direct(must)
+    pname(uhttpd) -> direct(must)
+    pname(honk-core) -> direct(must)
+    dip(192.168.1.1/32) -> direct(must)
+    dip(127.0.0.0/8) -> direct(must)
+    dip(169.254.0.0/16) -> direct(must)
+    dip(10.0.0.0/8) -> direct(must)
+    dip(172.16.0.0/12) -> direct(must)
+    dip(192.168.0.0/16) -> direct(must)
+    dip(224.0.0.0/4) -> direct(must)
+    dip(255.255.255.255/32) -> direct(must)
+    dip(fd00::/8) -> direct(must)
+    dip(fe80::/10) -> direct(must)
+    dip(ff00::/8) -> direct(must)
+
+    # 国内流量直连（域名按 geosite CN、兜底 .cn 后缀；IP 按 geoip CN），仅海外走代理
+    domain(geosite:cn) -> direct(must)
+    domain(suffix:cn) -> direct(must)
+    dip(geoip:cn) -> direct(must)
+
+    # 骨架无节点：先直连兜底，恢复生产 config.dae 后其内部为 fallback: proxy
+    fallback: direct
+}
+
+experimental {
+    native_api {
+        enabled: true
+        listen: '0.0.0.0:9527'
+        password_auth: true
+        config_write: true
+        ui: 'embedded'
+    }
+    cache_file {
+        enabled: true
+    }
+}
