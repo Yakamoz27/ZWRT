@@ -1,5 +1,9 @@
 # g7615v1-honk · ZWRT + honk 定制层（G7615 V1 NoWiFi）
 
+> **双支线结构**：本目录与 `../g7615v1-nikki/` 并存于同一 master，各自 workflow
+> 手动触发（`build-g7615v1-honk.yml` / `build-g7615v1-nikki.yml`），互不影响；
+> 两线都基于最新上游并同样精减 FTTR 全光组网三件套。
+
 > 2027-01-01 从 `g7615v1-nikki` 回退：代理核心从 nikki/mihomo(tun_v2) 换回
 > honk（预编译 honk-core v0.1.0-beta.8，dae 系）。基于 fxfall/ZWRT master
 > 最新快照，并精减上游新增的 FTTR 全光组网。

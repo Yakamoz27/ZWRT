@@ -1,0 +1,19 @@
+diff --git a/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279132-zte-g7615.dts b/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279132-zte-g7615.dts
+index 12f2507..a283ade 100644
+--- a/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279132-zte-g7615.dts
++++ b/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279132-zte-g7615.dts
+@@ -237,6 +237,14 @@
+ &pon_port {
+ 	txp-gpios = <&gpio2 2 GPIO_ACTIVE_LOW>;
+ 	opsd-gpios = <&gpio2 1 GPIO_ACTIVE_LOW>;
++	/*
++	 * G7615 V1 (ZX279132, CU vid=57 / CT vid=91,141): primary GN28L95
++	 * multi-BOSA on I2C0 is multi-protocol. Stock CU GPON units
++	 * ("上行方式 GPON") register against pure GPON OLTs using
++	 * bob_GN28L95_gpon.bin from the factory parameter-tags partition,
++	 * so keep GPON selectable next to XG-PON / 10G-EPON.
++	 */
++	zte,supported-pon-modes = "xgpon", "gpon", "10gepon_asym";
+ };
+ 
+ &spifc {

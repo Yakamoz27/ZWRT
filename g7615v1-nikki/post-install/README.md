@@ -1,0 +1,54 @@
+# 刷机后配置（2027-01-01 最终版：Nikki tun + tun_v2 + 猫点饭）
+
+固件已内置 Nikki、内核模块、`prism-mem`、`nikki-tun-v2` 启停脚本与 MaoFan 猫点饭主题；运行配置在刷机后手动应用（订阅链接等敏感信息不入库）。
+
+## 文件
+
+- `apply-nikki-uci.sh`：在光猫上以 root 执行；备份 `/etc/config/{nikki,dhcp,firewall,luci}`，安装 profile 到 `/etc/nikki/profiles/`，写 UCI（tun 模式、`router_proxy=0`、只代理 `lan`、DNS 方案一、绕过中国大陆 IPv4/v6、激活 MaoFan 主题），设 `dhcp.@dnsmasq[0].dns_redirect=0`，确保防火墙 `lan` zone 含 `lan2`（br-oes/OES），重启 Nikki 并启用/启动 `nikki-tun-v2`。
+- `nikki-tun-v2`：NPU tun_v2 启停脚本（`START=99 STOP=9`，等待 `tun nikki` UP 后 `tun-sync`，停机前 `tun-disable`）；`IPV6_HW=0` 表示 T1 仅 IPv4 硬件直通。
+- 代理配置（profile）不在本仓库：它包含机场订阅链接，放在本地工作区 `nikki-config/nikki-profile.yaml`（方案一 DNS：`listen [::]:1053`、`nameserver: [udp://127.0.0.1:53]`（本机 dnsmasq，经其 strictorder 上游 AGH `192.168.2.27` 主 + `223.5.5.5` 备，OES 离线自动回退）、`nameserver-policy` 把 `.lan/.local/...` 指回 `127.0.0.1:53`）。profile 中的 `#tun:` 段保持注释，实际 tun 段由 `mixin.uc` 从 `nikki.mixin.tun_*` 生成。
+
+## 应用步骤
+
+```sh
+scp nikki-profile.yaml apply-nikki-uci.sh root@192.168.1.1:/tmp/
+ssh root@192.168.1.1
+sh /tmp/apply-nikki-uci.sh /tmp/nikki-profile.yaml
+```
+
+若从旧版固件升级、固件未内置 `prism-mem` / `nikki-tun-v2` / 猫点饭主题，可手动补装：
+
+```sh
+scp ../prism-mem/prism-mem nikki-tun-v2 root@192.168.1.1:/tmp/
+ssh root@192.168.1.1
+mkdir -p /usr/libexec/prism /etc/prism
+cp /tmp/prism-mem /usr/libexec/prism/prism-mem && chmod 755 /usr/libexec/prism/prism-mem
+cp /tmp/nikki-tun-v2 /etc/init.d/nikki-tun-v2 && chmod 755 /etc/init.d/nikki-tun-v2
+```
+
+## 验收要点
+
+- `nft list tables` 有 `table inet nikki`，不再有 `table inet dnsmasq`。
+- `nft -a list chain inet nikki dstnat` 含 `iifname @lan_inbound_device jump lan_dns_hijack`（元素 `br-lan`），`lan_dns_hijack` 含 `tcp/udp dport 53 redirect to :1053`。
+- `ip rule` 有 `1025: from all fwmark 0x81 lookup 81`，`ip route show table 81` 为 `default dev nikki`。
+- `nft -a list chain inet nikki mangle_prerouting_lan` 中 `@china_ip`/`@china_ip6` → `return` 计数增长（国内流量走 flowtable/NPU，不进 tun）。
+- `grep '^tun_v2:' /sys/kernel/debug/nnp/status`：`active=1 fwmark=0x81 dport_armed=1`；代理访问时 `route_hits` 与 `fakeip_hits` 同步增长；`/usr/libexec/prism/prism-mem tun-stat` 可见统计。
+- `ubus call luci.client-traffic summary`：`sw=0` 且 `hw=connections`（页面 `NPU/SW` 口径，0 为健康）。
+- LAN 客户端（br-lan）：`nslookup doubleclick.net 192.168.1.1` → `0.0.0.0`（经 AGH 去广告）；`nslookup google.com` → `198.18.x.x`；AAAA → `fc00::/18`；`nslookup ZWRT.lan` → `192.168.1.1`。
+- OES：`/etc/resolv.conf` 仍为 `192.168.2.1`，`ping 192.168.2.27` 通，自身 AGH/mihomo 不受影响；`firewall` lan zone 含 `lan` 与 `lan2`。
+- 光猫自身：`nslookup baidu.com 127.0.0.1` 正常（dnsmasq→AGH）。
+- 主题：`uci get luci.main.mediaurlbase` = `/luci-static/maofan`。
+
+## 关键约束
+
+tun_v2 硬件直通只识别 fake-ip 目的地址（`198.18.0.0/15`，`--ipv6 1` 时加 `fc00::/18`），端口位图排除 0 和 53。因此**不要为了对齐旧 Prism 去关 `ipv4_dns_hijack`/`ipv6_dns_hijack`**——关掉后客户端拿真实 IP，`route_hits` 不会增长，硬件直通失效。
+
+## 回退
+
+- 停硬件直通：`/etc/init.d/nikki-tun-v2 stop`（下发 `tun-disable` 清硬件表）。
+- 切回 tproxy：`/etc/init.d/nikki-tun-v2 stop`；`uci set nikki.proxy.tcp_mode=tproxy; uci set nikki.proxy.udp_mode=tproxy; uci set nikki.mixin.tun_enabled=0; uci commit nikki; /etc/init.d/nikki restart`。
+- 主题回默认：`uci set luci.main.mediaurlbase=/luci-static/design; uci commit luci; rm -f /tmp/luci-indexcache.*`。
+- 恢复配置：`/etc/config/{nikki,dhcp,firewall,luci}.bak-pre-apply-<TS>` 覆盖回去后重启相关服务。
+- 固件回退：Syzygy 恢复页 `192.168.113.1` 刷回旧固件 `zwrt-zte-zx279132-zte_g7615-squashfs-sysupgrade-gpon-honk.bin`。
+
+后续要让 IPv6 也进 tun_v2，只需把 `nikki-tun-v2` 中 `IPV6_HW=0` 改为 `1` 并重启该脚本，DNS 与绕过设置不变；需实测 `fc00::/18` 与 RFC `fc00::/7` 的硬件匹配优先级，异常即回退 `--ipv6 0`。
