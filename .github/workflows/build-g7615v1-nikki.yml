@@ -13,7 +13,7 @@ on:
         default: false
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-g7615v1-nikki-${{ github.ref }}
@@ -27,7 +27,7 @@ jobs:
 
     steps:
       - name: Checkout ZWRT fork
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
@@ -101,16 +101,39 @@ jobs:
 
       - name: Upload firmware artifacts
         if: ${{ !inputs.dry_run && success() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: zwrt-g7615v1-nikki-${{ github.run_number }}
           path: out/
           if-no-files-found: error
           retention-days: 14
 
+      - name: Publish GitHub Release
+        if: ${{ !inputs.dry_run && success() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          DATE=$(date -u +%Y%m%d)
+          TAG="zwrt-g7615v1-nikki-${DATE}-r${{ github.run_number }}"
+          TITLE="G7615V1 ZWRT + Nikki r${{ github.run_number }} (${DATE})"
+          {
+            echo "G7615V1（ZX279132，zte_g7615-nowifi）ZWRT + Nikki 固件，由 GitHub Actions 编译（run #${{ github.run_number }}）。"
+            echo ""
+            echo "- 提交：\`${{ github.sha }}\`"
+            echo "- 构建记录：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo "- SHA256：\`$(awk '{print $1}' out/custom-sha256sums.txt)\`"
+            echo "- 刷机后恢复基础配置并执行见 \`g7615v1-nikki/README.md\`"
+          } > /tmp/release-notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber
+          else
+            gh release create "$TAG" out/* --title "$TITLE" --notes-file /tmp/release-notes.md --target "${{ github.sha }}"
+          fi
+
       - name: Upload logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: zwrt-g7615v1-nikki-logs-${{ github.run_number }}
           path: |
