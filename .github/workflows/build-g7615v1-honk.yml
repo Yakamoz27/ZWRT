@@ -125,7 +125,7 @@ jobs:
             echo "- 提交：\`${{ github.sha }}\`"
             echo "- 构建记录：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
             echo "- SHA256：\`$(awk '{print $1}' out/custom-sha256sums.txt)\`"
-            echo "- 刷机后恢复基础配置并执行见 \`g7615v1-honk/README.md\`"
+            echo "- 刷机与刷后配置：见 \`g7615v1-honk/README.md\`"
           } > /tmp/release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" out/* --clobber
