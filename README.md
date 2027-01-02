@@ -8,6 +8,9 @@
 | honk 版 | [`g7615v1-honk/`](g7615v1-honk/) | `build-g7615v1-honk` | honk-core（Rust · dae 系）+ eBPF 分流 |
 | nikki 版 | [`g7615v1-nikki/`](g7615v1-nikki/) | `build-g7615v1-nikki` | Nikki / mihomo tun 模式 + tun_v2 硬件直通 |
 
+完整编译成功后，工作流会把固件自动发布为 **GitHub Release**（tag 形如 `zwrt-g7615v1-<支线>-<yyyymmdd>-r<run_number>`），
+同时保留 Actions Artifact（14 天，便于运行页直接下载）。
+
 上游新增的 FTTR 全光组网（`zte-fttrd` / `luci-app-zte-fttr` / `kmod-zte-zx279132-fpga`）
 在两条支线中均已精减，不编入 G7615-nowifi 固件（build.sh 内置断言）。
 上游项目原版 README 留档见 [`docs/README-upstream.md`](docs/README-upstream.md)。
