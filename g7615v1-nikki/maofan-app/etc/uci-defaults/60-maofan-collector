@@ -1,0 +1,5 @@
+#!/bin/sh
+# 首次启动自动启用猫点饭采集器（maofan-data 包的 postinst 等价动作）
+/etc/init.d/maofan-collector enable
+/etc/init.d/maofan-collector start
+exit 0

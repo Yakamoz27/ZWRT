@@ -5,7 +5,7 @@
 - 编译目标：**只有** ZTE G7615 V1（ZX279132）的 `zte_g7615-nowifi`（NoWiFi）一个设备。
 - 代理栈：**干净替换 honk → Nikki**，不安装 honk / wpad / mt7915e / mt7916-firmware / iptables / WireGuard。
 - **双支线结构**：本目录与 `../g7615v1-honk/` 并存于同一 master，各自 workflow 手动触发（`build-g7615v1-nikki.yml` / `build-g7615v1-honk.yml`），互不影响；两线都基于最新上游并同样精减 FTTR 全光组网三件套。
-- 基线：2027-01-01 同步的 `fxfall/ZWRT` master（含 FTTR 精减，见 `build.sh` 步骤 1.5）。
+- 基线：2027-01-02 同步的 `fxfall/ZWRT` master（`88db977a`；含 FTTR 精减，见 `build.sh` 步骤 1.5）。
 
 ## 包含的定制内容
 
@@ -17,7 +17,9 @@
 | `config.diffconfig` | 在 `make defconfig` 前写入的配置差异：`zte_g7615-nowifi`、`curl`、`yq`、`mihomo-meta`、`nikki`、`luci-app-nikki` + 中文包、`kmod-dummy`、`kmod-nft-socket`、`kmod-nft-tproxy`、`kmod-nf-socket`、`kmod-nf-tproxy` |
 | `build.sh` | 准备/编译脚本：打 DTS 补丁 → 固定提交拉取 Nikki 包 → `feeds update/install` → 覆盖 yq Makefile → `defconfig` → 断言关键包与排除项 → 内置最终版资源到 `files/` |
 | `prism-mem/` | 上游 `luci-app-prism/src/prism-mem.c` 源码与 aarch64-openwrt-linux-musl 静态编译产物（132KB），用于下发 NPU tun_v2 硬件表 |
-| `maofan-theme/` | MaoFan 猫点饭 LuCI 主题 1.3.6（仅 `luci-theme-maofan` 静态资源，无 `luci-app-maofan` 采集器进程） |
+| `maofan-theme/` | MaoFan 猫点饭 LuCI 主题 1.3.6（`luci-theme-maofan` 静态资源） |
+| `maofan-app/` | MaoFan 主页：`luci-app-maofan` 1.3.6 前端（dashboard/overview）+ `maofan-data` 采集器（ucode，每 3 秒采样写 /tmp），含首次启动自动启用的 `uci-defaults/60-maofan-collector` |
+| `oaf-db/oaf.db` | ZTE 智能 SQM 外部应用识别规则库（ZOAF v2，17.9 KB：134 应用 / 831 域名 / 25 特征），安装到 `/etc/sqm-npu/oaf.db` 后启用应用识别与 Q0–Q7 分级队列 |
 | `post-install/` | 刷机后配置：`apply-nikki-uci.sh`（最终 tun + tun_v2 + DNS 方案一 + bypass CN + lan2 + 主题）、`nikki-tun-v2` 启停脚本与说明（含订阅的 `nikki-profile.yaml` 不入库，用本地 `nikki-config/` 里的真实文件） |
 | `../.github/workflows/build-g7615v1-nikki.yml` | GitHub Actions 云编译工作流 |
 

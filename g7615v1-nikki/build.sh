@@ -163,20 +163,30 @@ prepare() {
 		|| die "选中了多个 zx279132 设备，应只有 zte_g7615-nowifi"
 
 	# ------------------------------------------------------------------
-	# 6) 内置 2027-01-01 最终版运行资源到 files/（随固件编入 rootfs）
-	#    - MaoFan 猫点饭主题 1.3.6（纯静态资源，无 luci-app-maofan 采集器）
+	# 6) 内置运行资源到 files/（随固件编入 rootfs）
+	#    - MaoFan 猫点饭主题 1.3.6（纯静态资源）
+	#    - MaoFan 主页：luci-app-maofan 1.3.6（前端）+ maofan-data（采集器）
 	#    - prism-mem（上游 luci-app-prism/src/prism-mem.c 交叉编译的 aarch64 musl 静态二进制）
 	#    - nikki-tun-v2（NPU tun_v2 启停脚本，START=99 STOP=9）
+	#    - oaf.db（ZTE 智能 SQM 外部应用识别规则库 ZOAF v2）
 	# ------------------------------------------------------------------
-	log "内置猫点饭主题、prism-mem 与 nikki-tun-v2 到 files/"
-	mkdir -p "$ROOT/files/usr/libexec/prism" "$ROOT/files/etc/init.d"
+	log "内置猫点饭主题/主页、prism-mem、nikki-tun-v2 与 oaf.db 到 files/"
+	mkdir -p "$ROOT/files/usr/libexec/prism" "$ROOT/files/etc/init.d" "$ROOT/files/etc/sqm-npu"
 	cp -a "$CUSTOM/maofan-theme/." "$ROOT/files/"
+	cp -a "$CUSTOM/maofan-app/." "$ROOT/files/"
 	cp -f "$CUSTOM/prism-mem/prism-mem" "$ROOT/files/usr/libexec/prism/prism-mem"
 	cp -f "$CUSTOM/post-install/nikki-tun-v2" "$ROOT/files/etc/init.d/nikki-tun-v2"
+	cp -f "$CUSTOM/oaf-db/oaf.db" "$ROOT/files/etc/sqm-npu/oaf.db"
 	chmod 755 \
 		"$ROOT/files/usr/libexec/prism/prism-mem" \
 		"$ROOT/files/etc/init.d/nikki-tun-v2" \
-		"$ROOT/files/etc/uci-defaults/30-luci-theme-maofan"
+		"$ROOT/files/etc/init.d/maofan-collector" \
+		"$ROOT/files/usr/libexec/maofan-run" \
+		"$ROOT/files/usr/libexec/maofan-upgrade.sh" \
+		"$ROOT/files/usr/libexec/rpcd/maofan" \
+		"$ROOT/files/etc/uci-defaults/30-luci-theme-maofan" \
+		"$ROOT/files/etc/uci-defaults/60-maofan-collector"
+	chmod 644 "$ROOT/files/etc/sqm-npu/oaf.db"
 
 	log "准备完成：target=zte/zx279132 zte_g7615-nowifi（G7615 V1 NoWiFi），Nikki @ ${NIKKI_COMMIT:0:12}"
 
@@ -194,7 +204,7 @@ prepare() {
 			grep -E '^CONFIG_PACKAGE_(nikki|luci-app-nikki|luci-i18n-nikki-zh-cn|mihomo-meta|yq|curl|kmod-nft-tproxy|kmod-nft-socket|kmod-nft-socket|kmod-dummy|kmod-tun|kmod-inet-diag)=' .config || true
 			echo '```'
 			echo "- honk / wpad / mt7915 / mt7916 / iptables / wireguard：均未选中"
-			echo "- 内置资源：MaoFan 1.3.6 主题、prism-mem（aarch64 musl 静态）、nikki-tun-v2（T1 IPv4 tun_v2）"
+			echo "- 内置资源：MaoFan 1.3.6 主题 + 主页（luci-app-maofan/maofan-data 采集器）、prism-mem（aarch64 musl 静态）、nikki-tun-v2（T1 IPv4 tun_v2）、oaf.db（SQM 应用识别规则库 ZOAF v2）"
 		} >> "$GITHUB_STEP_SUMMARY"
 	fi
 }
