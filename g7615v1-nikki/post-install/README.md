@@ -4,7 +4,8 @@
 
 ## 文件
 
-- `apply-nikki-uci.sh`：在光猫上以 root 执行；备份 `/etc/config/{nikki,dhcp,firewall,luci}`，安装 profile 到 `/etc/nikki/profiles/`，写 UCI（tun 模式、`router_proxy=0`、只代理 `lan`、DNS 方案一、绕过中国大陆 IPv4/v6、激活 MaoFan 主题），设 `dhcp.@dnsmasq[0].dns_redirect=0`，确保防火墙 `lan` zone 含 `lan2`（br-oes/OES），重启 Nikki 并启用/启动 `nikki-tun-v2`。
+- `apply-nikki-uci.sh`：在光猫上以 root 执行；备份 `/etc/config/{nikki,dhcp,firewall,luci}`，安装 profile 到 `/etc/nikki/profiles/`（并给 `H27`/`July` 两个 provider 补 `path` 磁盘缓存），写 UCI（tun 模式、`router_proxy=0`、只代理 `lan`、DNS 方案一、`dns_ipv6=0`、绕过中国大陆 IPv4/v6、激活 MaoFan 主题），设 `dhcp.@dnsmasq[0].dns_redirect=0`，确保防火墙 `lan` zone 含 `lan2`（br-oes/OES），安装 `/usr/bin/nikki-provider-guard.sh` + 每 2 分钟 cron，重启 Nikki 并启用/启动 `nikki-tun-v2`。
+- `nikki-provider-guard.sh`：订阅守护。开机时 PPPoE 常比 Nikki 晚就绪（实测可达 3 分钟），mihomo 拉订阅 20 秒超时后 provider 为空、下一次重试要等 `interval`（8 小时），于是全屋代理断网；该脚本每 2 分钟经 9090 API 检查 `H27`/`July` 是否为 0 节点，为空就 `PUT /providers/proxies/<name>` 立即重拉，日志在 `/tmp/nikki-provider-guard.log`。
 - `nikki-tun-v2`：NPU tun_v2 启停脚本（`START=99 STOP=9`，等待 `tun nikki` UP 后 `tun-sync`，停机前 `tun-disable`）；`IPV6_HW=0` 表示 T1 仅 IPv4 硬件直通。
 - 代理配置（profile）不在本仓库：它包含机场订阅链接，放在本地工作区 `nikki-config/nikki-profile.yaml`（方案一 DNS：`listen [::]:1053`、`nameserver: [udp://127.0.0.1:53]`（本机 dnsmasq，经其 strictorder 上游 AGH `192.168.2.27` 主 + `223.5.5.5` 备，OES 离线自动回退）、`nameserver-policy` 把 `.lan/.local/...` 指回 `127.0.0.1:53`）。profile 中的 `#tun:` 段保持注释，实际 tun 段由 `mixin.uc` 从 `nikki.mixin.tun_*` 生成。
 
@@ -34,7 +35,8 @@ cp /tmp/nikki-tun-v2 /etc/init.d/nikki-tun-v2 && chmod 755 /etc/init.d/nikki-tun
 - `nft -a list chain inet nikki mangle_prerouting_lan` 中 `@china_ip`/`@china_ip6` → `return` 计数增长（国内流量走 flowtable/NPU，不进 tun）。
 - `grep '^tun_v2:' /sys/kernel/debug/nnp/status`：`active=1 fwmark=0x81 dport_armed=1`；代理访问时 `route_hits` 与 `fakeip_hits` 同步增长；`/usr/libexec/prism/prism-mem tun-stat` 可见统计。
 - `ubus call luci.client-traffic summary`：`sw=0` 且 `hw=connections`（页面 `NPU/SW` 口径，0 为健康）。
-- LAN 客户端（br-lan）：`nslookup doubleclick.net 192.168.1.1` → `0.0.0.0`（经 AGH 去广告）；`nslookup google.com` → `198.18.x.x`；AAAA → `fc00::/18`；`nslookup ZWRT.lan` → `192.168.1.1`。
+- LAN 客户端（br-lan）：`nslookup doubleclick.net 192.168.1.1` → `0.0.0.0`（经 AGH 去广告）；`nslookup google.com` → `198.18.x.x`；`dns_ipv6=0` 下 AAAA 不再返回 fake-ip6（避免 `fc00::/18` 误命中 `reserved_ip6` 被判成内网直连）；`nslookup ZWRT.lan` → `192.168.1.1`。
+- 订阅：`ls -l /etc/nikki/run/providers/proxy/` 应有 `H27.yaml`、`July.yaml`（重启后直接加载缓存，不再空节点）；`cat /tmp/nikki-provider-guard.log` 仅在补拉时有记录；`/etc/crontabs/root` 含 `*/2 * * * * /usr/bin/nikki-provider-guard.sh`。
 - OES：`/etc/resolv.conf` 仍为 `192.168.2.1`，`ping 192.168.2.27` 通，自身 AGH/mihomo 不受影响；`firewall` lan zone 含 `lan` 与 `lan2`。
 - 光猫自身：`nslookup baidu.com 127.0.0.1` 正常（dnsmasq→AGH）。
 - 主题：`uci get luci.main.mediaurlbase` = `/luci-static/maofan`。

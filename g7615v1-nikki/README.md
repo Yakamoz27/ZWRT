@@ -39,7 +39,6 @@ Nikki 包固定在上游 `nikkinikki-org/OpenWrt-nikki` 的 commit `2f47af550bc2
   - `zwrt-zte-zx279132-zte_g7615-nowifi-squashfs-sysupgrade.bin`
   - `zwrt-zte-zx279132-zte_g7615-nowifi.manifest`
   - `sha256sums`、`custom-sha256sums.txt`、`config.buildinfo`、`version.buildinfo`、`feeds.buildinfo`
-- 同时自动发布 **GitHub Release**：tag 为 `zwrt-g7615v1-nikki-<yyyymmdd>-r<run_number>`，附件与 Artifact 相同（固件 + 校验文件），不过期；同一 run 重跑时会覆盖上传同名附件（工作流需 `contents: write` 权限，已配置）。
 - 失败时：下载 `zwrt-g7615v1-nikki-logs-<run_number>`（`/tmp/download.log`、`/tmp/build.log` 等）。
 - 也可以在命令行触发（需要已登录的 `gh`）：
 

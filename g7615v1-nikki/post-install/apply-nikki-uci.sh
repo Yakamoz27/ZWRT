@@ -36,6 +36,14 @@ echo "[ok] 已备份 /etc/config/{nikki,dhcp,firewall,luci} (后缀 .bak-pre-app
 # 2. 安装 profile
 mkdir -p /etc/nikki/profiles
 cp -f "$PROFILE_SRC" "/etc/nikki/profiles/${PROFILE_NAME}"
+# 2.1 为每个订阅 provider 增加磁盘缓存 path：启动时先加载上次成功的订阅（重启不再空节点）
+if ! grep -q "providers/proxy/H27.yaml" "/etc/nikki/profiles/${PROFILE_NAME}"; then
+	sed -i "s|H27: {<<: \*BaseProvider, url:|H27: {\<\<: *BaseProvider, path: './providers/proxy/H27.yaml', url:|" \
+		"/etc/nikki/profiles/${PROFILE_NAME}"
+	sed -i "s|July: {<<: \*BaseProvider, url:|July: {\<\<: *BaseProvider, path: './providers/proxy/July.yaml', url:|" \
+		"/etc/nikki/profiles/${PROFILE_NAME}"
+	echo "[ok] profile 已为 H27/July 添加 provider 磁盘缓存 path"
+fi
 echo "[ok] profile 已安装到 /etc/nikki/profiles/${PROFILE_NAME}"
 
 # 3. UCI 配置（tun 模式 + DNS 方案一 + bypass CN）
@@ -50,7 +58,9 @@ set nikki.mixin.tun_stack='mixed'
 set nikki.mixin.tun_dns_hijack='0'
 set nikki.mixin.dns_enabled='1'
 set nikki.mixin.dns_listen='[::]:1053'
-set nikki.mixin.dns_ipv6='1'
+# dns_ipv6=0：不向下游返回 fake-ip6（fc00::/18 会命中 reserved_ip6 被误判为内网直连），
+# 同时避免无 IPv6 通路时解析/拉订阅超时
+set nikki.mixin.dns_ipv6='0'
 set nikki.mixin.dns_mode='fake-ip'
 set nikki.mixin.fake_ip_range='198.18.0.1/16'
 set nikki.mixin.match_process='off'
@@ -98,6 +108,21 @@ if [ -n "$LAN_ZONE" ]; then
 	fi
 else
 	echo "[warn] 未找到名为 lan 的 firewall zone，请手动检查 lan2/br-oes" >&2
+fi
+
+# 6.1 订阅守护：开机时若订阅拉取失败（PPPoE 未就绪导致超时），provider 为空且 8 小时内不重试；
+#     每 2 分钟检查一次，发现空 provider 立即 PUT 刷新。
+GUARD_SRC="$(dirname "$0")/nikki-provider-guard.sh"
+if [ -f "$GUARD_SRC" ]; then
+	cp -f "$GUARD_SRC" /usr/bin/nikki-provider-guard.sh
+	chmod +x /usr/bin/nikki-provider-guard.sh
+	if ! grep -q "nikki-provider-guard.sh" /etc/crontabs/root 2>/dev/null; then
+		echo "*/2 * * * * /usr/bin/nikki-provider-guard.sh" >> /etc/crontabs/root
+	fi
+	/etc/init.d/cron restart >/dev/null 2>&1 || true
+	echo "[ok] 订阅守护脚本已安装并加入 cron（每 2 分钟）"
+else
+	echo "[warn] 未找到 $GUARD_SRC，跳过订阅守护安装" >&2
 fi
 
 # 7. 生效
