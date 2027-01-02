@@ -170,13 +170,14 @@ prepare() {
 	#    - nikki-tun-v2（NPU tun_v2 启停脚本，START=99 STOP=9）
 	#    - oaf.db（ZTE 智能 SQM 外部应用识别规则库 ZOAF v2）
 	# ------------------------------------------------------------------
-	log "内置猫点饭主题/主页、prism-mem、nikki-tun-v2、订阅守护与 oaf.db 到 files/"
+	log "内置猫点饭主题/主页、prism-mem、nikki-tun-v2、订阅守护、hosts 同步与 oaf.db 到 files/"
 	mkdir -p "$ROOT/files/usr/libexec/prism" "$ROOT/files/usr/bin" "$ROOT/files/etc/init.d" "$ROOT/files/etc/sqm-npu" "$ROOT/files/etc/uci-defaults"
 	cp -a "$CUSTOM/maofan-theme/." "$ROOT/files/"
 	cp -a "$CUSTOM/maofan-app/." "$ROOT/files/"
 	cp -f "$CUSTOM/prism-mem/prism-mem" "$ROOT/files/usr/libexec/prism/prism-mem"
 	cp -f "$CUSTOM/post-install/nikki-tun-v2" "$ROOT/files/etc/init.d/nikki-tun-v2"
 	cp -f "$CUSTOM/post-install/nikki-provider-guard.sh" "$ROOT/files/usr/bin/nikki-provider-guard.sh"
+	cp -f "$CUSTOM/post-install/nikki-hosts-sync.sh" "$ROOT/files/usr/bin/nikki-hosts-sync.sh"
 	cp -f "$CUSTOM/oaf-db/oaf.db" "$ROOT/files/etc/sqm-npu/oaf.db"
 	# 首次启动把订阅守护加入 root cron（/etc/crontabs 会被 sysupgrade 保留，脚本本身随固件提供）
 	cat > "$ROOT/files/etc/uci-defaults/61-nikki-provider-guard" <<'GUARD_EOF'
@@ -186,9 +187,18 @@ grep -q "nikki-provider-guard.sh" /etc/crontabs/root 2>/dev/null || \
 /etc/init.d/cron restart >/dev/null 2>&1 || true
 exit 0
 GUARD_EOF
+	# 首次启动把家用域名 hosts 同步加入 root cron（dns_ipv6=0 下纯 IPv6 域名在 LAN 侧才能解析）
+	cat > "$ROOT/files/etc/uci-defaults/62-nikki-hosts-sync" <<'HOSTS_EOF'
+#!/bin/sh
+grep -q "nikki-hosts-sync.sh" /etc/crontabs/root 2>/dev/null || \
+	echo "*/2 * * * * /usr/bin/nikki-hosts-sync.sh" >> /etc/crontabs/root
+/etc/init.d/cron restart >/dev/null 2>&1 || true
+exit 0
+HOSTS_EOF
 	chmod 755 \
 		"$ROOT/files/usr/libexec/prism/prism-mem" \
 		"$ROOT/files/usr/bin/nikki-provider-guard.sh" \
+		"$ROOT/files/usr/bin/nikki-hosts-sync.sh" \
 		"$ROOT/files/etc/init.d/nikki-tun-v2" \
 		"$ROOT/files/etc/init.d/maofan-collector" \
 		"$ROOT/files/usr/libexec/maofan-run" \
@@ -196,7 +206,8 @@ GUARD_EOF
 		"$ROOT/files/usr/libexec/rpcd/maofan" \
 		"$ROOT/files/etc/uci-defaults/30-luci-theme-maofan" \
 		"$ROOT/files/etc/uci-defaults/60-maofan-collector" \
-		"$ROOT/files/etc/uci-defaults/61-nikki-provider-guard"
+		"$ROOT/files/etc/uci-defaults/61-nikki-provider-guard" \
+		"$ROOT/files/etc/uci-defaults/62-nikki-hosts-sync"
 	chmod 644 "$ROOT/files/etc/sqm-npu/oaf.db"
 
 	log "准备完成：target=zte/zx279132 zte_g7615-nowifi（G7615 V1 NoWiFi），Nikki @ ${NIKKI_COMMIT:0:12}"

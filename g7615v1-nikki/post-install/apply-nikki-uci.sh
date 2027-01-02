@@ -125,6 +125,22 @@ else
 	echo "[warn] 未找到 $GUARD_SRC，跳过订阅守护安装" >&2
 fi
 
+# 6.2 家用 IPv6 hosts 同步：dns_ipv6=0 时 mihomo 对所有 AAAA 一律返回空（fake-ip-filter
+#     内的域名也一样），宽带无公网 IPv4，只有 AAAA 记录的自建域名（*.19961206.xyz）
+#     在 LAN 侧解析不到 → hosts 里给出真实 AAAA，前缀变化时自动跟随更新并重启 nikki。
+HOSTS_SYNC_SRC="$(dirname "$0")/nikki-hosts-sync.sh"
+if [ -f "$HOSTS_SYNC_SRC" ]; then
+	cp -f "$HOSTS_SYNC_SRC" /usr/bin/nikki-hosts-sync.sh
+	chmod +x /usr/bin/nikki-hosts-sync.sh
+	if ! grep -q "nikki-hosts-sync.sh" /etc/crontabs/root 2>/dev/null; then
+		echo "*/2 * * * * /usr/bin/nikki-hosts-sync.sh" >> /etc/crontabs/root
+	fi
+	/etc/init.d/cron restart >/dev/null 2>&1 || true
+	echo "[ok] hosts 同步脚本已安装并加入 cron（每 2 分钟）"
+else
+	echo "[warn] 未找到 $HOSTS_SYNC_SRC，跳过 hosts 同步安装" >&2
+fi
+
 # 7. 生效
 rm -f /tmp/luci-indexcache.* /tmp/luci-modulecache/*
 /etc/init.d/dnsmasq restart
@@ -138,6 +154,8 @@ if [ -x /etc/init.d/nikki-tun-v2 ]; then
 	/etc/init.d/nikki-tun-v2 enable
 	/etc/init.d/nikki-tun-v2 restart
 fi
+# 若 profile 还没有家用域名 hosts 映射，这里补上（变化时会自行重启 nikki）
+[ -x /usr/bin/nikki-hosts-sync.sh ] && /usr/bin/nikki-hosts-sync.sh
 
 echo "[ok] 完成。验收："
 echo "  uci get nikki.proxy.tcp_mode; uci get nikki.mixin.tun_enabled"
