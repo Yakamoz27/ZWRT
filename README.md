@@ -32,3 +32,13 @@ eBPF 内核层分流 + NPU 硬件卸载：无 DNS 劫持全程真实 IP，国内
 | 分流层 | nft `lan_tun` 按目标 IP（@china_ip bypass / mark 0x81） | honk **eBPF TC 钩子**（config.dae geosite/geoip） |
 | 硬件直通 | prism-mem 经 `/dev/nnp` 下发 fake-ip 网段 + CN 表（依赖 DNS 劫持） | 国内真实 IP 直接进 flowtable → NPU |
 | 代理核心 | mihomo（Go，tun 两趟拷贝） | honk-core（Rust，零拷贝，实测单核效率约 4–5 倍） |
+
+## nikki 版当前流量链路（含 OES 旁路）
+
+在上一节结构基础上补充实际流量走向。OES（192.168.2.27，lan3 → br-oes）为刻意设计的旁路直连：
+`nikki.proxy.lan_inbound_interface` 仅含 br-lan，OES 的 DNS 不劫持、数据不进 mihomo——
+DNS 经 dnsmasq strictorder 优先交给本机 AdGuard Home 过滤广告并返回真实 IP（备 223.5.5.5），
+数据由内核直接转发出 wan，**国外流量同样直连出境，不经 mihomo / 机场节点**；
+广告过滤仅由 AGH 负责（mihomo 的 REJECT 兜底只覆盖 br-lan 客户端）。
+
+![nikki 版当前流量链路（含 OES）](docs/images/nikki-flow-oes.svg)
